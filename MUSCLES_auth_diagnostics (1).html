@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MUSCLES</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101820;color:white;font-family:Arial}
+header{padding:20px;background:#172630;color:#42d6a4;font-size:25px;font-weight:bold}
+main{max-width:600px;margin:auto;padding:15px}
+.panel{background:#1b2b36;border-radius:15px;padding:17px;margin-bottom:14px}
+input,button{width:100%;padding:14px;margin:6px 0;border:0;border-radius:10px;font-size:16px}
+input{background:#263b48;color:white}
+button{background:#42d6a4;color:#10251e;font-weight:bold}
+.secondary{background:#304652;color:white}
+.hidden{display:none!important}
+.small{color:#a9bbc5;font-size:13px}
+#status{color:#ffd477;white-space:pre-wrap;margin:10px 0}
+.chat{background:#263b48;padding:14px;border-radius:12px;margin:8px 0;cursor:pointer}
+#messages{height:45vh;overflow:auto;background:#14232d;padding:10px;border-radius:12px}
+.message{background:#304653;padding:11px;border-radius:12px;margin:7px 0;max-width:85%;overflow-wrap:anywhere}
+.mine{background:#176c58;margin-left:auto}
+#sendRow{display:flex;gap:7px}
+#sendRow input{flex:1;min-width:0}
+#sendRow button{width:65px}
+</style>
+</head>
+<body>
+<header>MUSCLES</header>
+<main>
+<div id="status"></div>
+
+<section id="auth" class="panel">
+<h2>Добро пожаловать!</h2>
+<div id="emailStep">
+<p class="small">Введи электронную почту для регистрации или входа.</p>
+<input id="email" type="email" placeholder="example@gmail.com">
+<input id="name" placeholder="Твоё имя (при регистрации)">
+<button id="sendCode">Продолжить</button>
+</div>
+<div id="codeStep" class="hidden">
+<p>Мы отправили код на твою почту.</p>
+<input id="code" inputmode="numeric" placeholder="Код из письма">
+<button id="verifyCode">Подтвердить</button>
+<button class="secondary" id="backEmail">Назад</button>
+</div>
+</section>
+
+<section id="app" class="hidden">
+<div class="panel">
+<strong id="myName">Мой аккаунт</strong>
+<button class="secondary" id="logout">Выйти</button>
+</div>
+
+<div id="home">
+<div class="panel">
+<h3>Найти пользователя</h3>
+<input id="searchEmail" type="email" placeholder="Почта пользователя">
+<button id="searchUser">Найти</button>
+<div id="foundUser"></div>
+</div>
+<div class="panel">
+<h3>Мои контакты</h3>
+<div id="contactList"><p class="small">Загружаем контакты...</p></div>
+</div>
+<div class="panel">
+<h3>Мои чаты</h3>
+<div id="chatList"></div>
+</div>
+</div>
+
+<div id="conversation" class="hidden">
+<button class="secondary" id="backChats">← Назад к чатам</button>
+<h3 id="chatTitle">Личный чат</h3>
+<div id="messages"></div>
+<div id="sendRow">
+<input id="messageInput" placeholder="Сообщение...">
+<button id="sendMessage">➤</button>
+</div>
+</div>
+</section>
+</main>
+
+<script>
+const SUPABASE_URL="https://grmdqbcdwnfdcxtwqtpo.supabase.co";
+const SUPABASE_KEY="sb_publishable_FQZ4UNXHYoNQqlb-mugSrA_kk0R-NVp";
+
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=id=>document.getElementById(id);
+
+let currentUser=null;
+let currentConversation=null;
+let realtimeChannel=null;
+
+function status(t){$("status").textContent=t||"";}
+
+function explainAuthError(error){
+ if(!error) return "Неизвестная ошибка авторизации.";
+ const parts=[];
+ if(error.message) parts.push("Сообщение: "+error.message);
+ if(error.status) parts.push("HTTP: "+error.status);
+ if(error.code) parts.push("Код: "+error.code);
+ if(error.name) parts.push("Тип: "+error.name);
+ if(error.details) parts.push("Подробности: "+error.details);
+ if(error.hint) parts.push("Подсказка: "+error.hint);
+ return parts.join("\n") || String(error);
+}
+
+async function sendCode(){
+ const email=$("email").value.trim().toLowerCase();
+ const name=$("name").value.trim();
+ const button=$("sendCode");
+
+ if(!email){status("Введи электронную почту.");return;}
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){
+  status("Проверь адрес электронной почты.");return;
+ }
+
+ status("Отправляем одноразовый код...\nПожалуйста, подожди.");
+ button.disabled=true;
+
+ try{
+  const {error}=await db.auth.signInWithOtp({
+   email,
+   options:{
+    shouldCreateUser:true,
+    data:{display_name:name||email.split("@")[0]}
+   }
+  });
+
+  if(error){
+   console.error("MUSCLES OTP error:",error);
+   const details=explainAuthError(error);
+   if(error.status===500){
+    status("Supabase не смог отправить письмо (HTTP 500).\n\n"+details+"\n\nЭто серверная ошибка отправки. Проверь SMTP в Supabase: Authentication → SMTP Settings, а также адрес отправителя и лимиты почтового сервиса.");
+   }else{
+    status("Не удалось отправить код.\n\n"+details);
+   }
+   return;
+  }
+
+  $("emailStep").classList.add("hidden");
+  $("codeStep").classList.remove("hidden");
+  status("Код отправлен на "+email+". Проверь входящие и папку «Спам».");
+ }catch(error){
+  console.error("MUSCLES OTP exception:",error);
+  status("Ошибка соединения при запросе кода.\n\n"+explainAuthError(error));
+ }finally{
+  button.disabled=false;
+ }
+}
+
+async function verifyCode(){
+ const email=$("email").value.trim().toLowerCase();
+ const token=$("code").value.trim();
+
+ if(!token){status("Введи код из письма.");return;}
+
+ status("Проверяем код...");
+
+ const {data,error}=await db.auth.verifyOtp({
+  email,
+  token,
+  type:"email"
+ });
+
+ if(error){status("Ошибка: "+error.message);return;}
+
+ currentUser=data.user;
+ await createProfile();
+ status("");
+ showApp();
+}
+
+async function createProfile(){
+ const name=currentUser.user_metadata?.display_name||currentUser.email.split("@")[0];
+
+ const {error}=await db.from("profiles").upsert({
+  id:currentUser.id,
+  email:currentUser.email,
+  display_name:name
+ },{onConflict:"id"});
+
+ if(error) status("Ошибка профиля: "+error.message);
+}
+
+function showApp(){
+ $("auth").classList.add("hidden");
+ $("app").classList.remove("hidden");
+ $("myName").textContent=currentUser.email;
+ loadChats();
+ loadContacts();
+}
+
+async function searchUser(){
+ const email=$("searchEmail").value.trim().toLowerCase();
+ if(!email){status("Введи почту пользователя.");return;}
+
+ status("Ищем пользователя...");
+ $("foundUser").innerHTML="";
+
+ const {data,error}=await db.rpc("find_user_by_email",{
+  p_email:email
+ });
+
+ if(error){status("Ошибка поиска: "+error.message);return;}
+
+ const user=Array.isArray(data)?data[0]:data;
+
+ if(!user){status("Пользователь не найден.");return;}
+
+ status("");
+
+ const box=document.createElement("div");
+ box.className="chat";
+
+ const label=document.createElement("div");
+ label.textContent=user.display_name||user.email;
+
+ const addButton=document.createElement("button");
+ addButton.textContent="Добавить в контакты";
+ addButton.onclick=()=>addContact(user.id);
+
+ const chatButton=document.createElement("button");
+ chatButton.className="secondary";
+ chatButton.textContent="Написать";
+ chatButton.onclick=()=>createChat(user.id,user.display_name||user.email);
+
+ box.append(label,addButton,chatButton);
+ $("foundUser").append(box);
+}
+
+async function addContact(contactUserId){
+ if(!currentUser || contactUserId===currentUser.id)return;
+ status("Добавляем контакт...");
+ const {error}=await db.from("contacts").insert({
+  user_id:currentUser.id,
+  contact_user_id:contactUserId
+ });
+ if(error){
+  if(error.code==="23505") status("Этот пользователь уже есть в контактах.");
+  else status("Ошибка добавления контакта: "+error.message);
+  return;
+ }
+ status("Контакт добавлен!");
+ await loadContacts();
+}
+
+async function loadContacts(){
+ const list=$("contactList");
+ if(!currentUser || !list)return;
+ list.textContent="Загружаем контакты...";
+ const {data,error}=await db.rpc("get_my_contacts");
+ if(error){
+  list.textContent="Ошибка загрузки контактов: "+error.message;
+  return;
+ }
+ list.innerHTML="";
+ if(!data || data.length===0){
+  list.innerHTML="<p class='small'>Пока нет контактов. Найди пользователя по почте и добавь его.</p>";
+  return;
+ }
+ for(const contact of data){
+  const box=document.createElement("div");
+  box.className="chat";
+  const label=document.createElement("div");
+  label.textContent=contact.display_name || contact.email || "Пользователь";
+  const email=document.createElement("div");
+  email.className="small";
+  email.textContent=contact.email || "";
+  const chatButton=document.createElement("button");
+  chatButton.textContent="Написать";
+  chatButton.onclick=()=>createChat(contact.contact_user_id,contact.display_name||contact.email||"Личный чат");
+  const removeButton=document.createElement("button");
+  removeButton.className="secondary";
+  removeButton.textContent="Удалить из контактов";
+  removeButton.onclick=()=>removeContact(contact.contact_user_id);
+  box.append(label,email,chatButton,removeButton);
+  list.append(box);
+ }
+}
+
+async function removeContact(contactUserId){
+ if(!currentUser)return;
+ const {error}=await db.from("contacts")
+  .delete()
+  .eq("user_id",currentUser.id)
+  .eq("contact_user_id",contactUserId);
+ if(error){status("Ошибка удаления контакта: "+error.message);return;}
+ status("Контакт удалён.");
+ await loadContacts();
+}
+
+async function createChat(otherUserId,name){
+ status("Создаём чат...");
+
+ const {data,error}=await db.rpc("create_direct_conversation",{
+  p_other_user:otherUserId
+ });
+
+ if(error){status("Ошибка создания чата: "+error.message);return;}
+
+ const id=typeof data==="string"?data:data?.id;
+
+ if(!id){status("Не удалось получить ID чата.");return;}
+
+ status("");
+ openChat(id,name);
+}
+
+async function loadChats(){
+ const {data,error}=await db.from("conversation_members")
+  .select("conversation_id")
+  .eq("user_id",currentUser.id);
+
+ if(error){
+  $("chatList").textContent="Ошибка загрузки: "+error.message;
+  return;
+ }
+
+ $("chatList").innerHTML="";
+
+ if(!data?.length){
+  $("chatList").innerHTML="<p class='small'>Пока нет чатов. Найди пользователя по почте.</p>";
+  return;
+ }
+
+ for(const item of data){
+  const el=document.createElement("div");
+  el.className="chat";
+  el.textContent="Личный чат";
+  el.onclick=()=>openChat(item.conversation_id,"Личный чат");
+  $("chatList").append(el);
+ }
+}
+
+async function openChat(id,name){
+ currentConversation=id;
+
+ $("home").classList.add("hidden");
+ $("conversation").classList.remove("hidden");
+ $("chatTitle").textContent=name;
+ $("messages").innerHTML="";
+
+ if(realtimeChannel){
+  await db.removeChannel(realtimeChannel);
+  realtimeChannel=null;
+ }
+
+ await loadMessages();
+
+ realtimeChannel=db.channel("messages-"+id)
+  .on("postgres_changes",{
+   event:"INSERT",
+   schema:"public",
+   table:"messages",
+   filter:"conversation_id=eq."+id
+  },payload=>addMessage(payload.new))
+  .subscribe();
+}
+
+async function loadMessages(){
+ const {data,error}=await db.from("messages")
+  .select("*")
+  .eq("conversation_id",currentConversation)
+  .order("created_at",{ascending:true});
+
+ if(error){
+  $("messages").textContent="Ошибка: "+error.message;
+  return;
+ }
+
+ $("messages").innerHTML="";
+ (data||[]).forEach(addMessage);
+ scrollMessages();
+}
+
+function addMessage(m){
+ if(!m||m.conversation_id!==currentConversation)return;
+ if($("messages").querySelector('[data-id="'+m.id+'"]'))return;
+
+ const el=document.createElement("div");
+ el.className="message"+(m.sender_id===currentUser.id?" mine":"");
+ el.dataset.id=m.id;
+ el.textContent=m.body;
+ $("messages").append(el);
+ scrollMessages();
+}
+
+function scrollMessages(){
+ $("messages").scrollTop=$("messages").scrollHeight;
+}
+
+async function sendMessage(){
+ const body=$("messageInput").value.trim();
+ if(!body||!currentConversation)return;
+
+ $("sendMessage").disabled=true;
+
+ const {error}=await db.from("messages").insert({
+  conversation_id:currentConversation,
+  sender_id:currentUser.id,
+  body
+ });
+
+ $("sendMessage").disabled=false;
+
+ if(error){status("Ошибка отправки: "+error.message);return;}
+
+ $("messageInput").value="";
+ status("");
+ await loadMessages();
+}
+
+async function backChats(){
+ currentConversation=null;
+
+ if(realtimeChannel){
+  await db.removeChannel(realtimeChannel);
+  realtimeChannel=null;
+ }
+
+ $("conversation").classList.add("hidden");
+ $("home").classList.remove("hidden");
+ loadChats();
+}
+
+async function logout(){
+ if(realtimeChannel)await db.removeChannel(realtimeChannel);
+
+ await db.auth.signOut();
+ currentUser=null;
+
+ $("app").classList.add("hidden");
+ $("auth").classList.remove("hidden");
+ $("emailStep").classList.remove("hidden");
+ $("codeStep").classList.add("hidden");
+ status("Ты вышел из аккаунта.");
+}
+
+$("sendCode").onclick=sendCode;
+$("verifyCode").onclick=verifyCode;
+$("backEmail").onclick=()=>{
+ $("emailStep").classList.remove("hidden");
+ $("codeStep").classList.add("hidden");
+ status("");
+};
+$("searchUser").onclick=searchUser;
+$("sendMessage").onclick=sendMessage;
+$("messageInput").addEventListener("keydown",e=>{
+ if(e.key==="Enter")sendMessage();
+});
+$("backChats").onclick=backChats;
+$("logout").onclick=logout;
+
+async function start(){
+ const {data,error}=await db.auth.getSession();
+
+ if(error){status(error.message);return;}
+
+ if(data.session?.user){
+  currentUser=data.session.user;
+  await createProfile();
+  showApp();
+ }
+}
+
+start();
+</script>
+</body>
+</html>
